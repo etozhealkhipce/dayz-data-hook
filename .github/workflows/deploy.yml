@@ -1,150 +1,39 @@
 name: Deploy
 
+# Builds the image and pushes it to ghcr.io with the token GitHub gives to each run. There are no keys of the server here:
+# the server looks for a new image by itself (Flux, once a minute) and starts it.
+# How it runs (address, memory, env): senior-script-kiddie-k3s, clusters/sskd/apps/dayz-tracker-app.yaml.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
 env:
-  REGISTRY: ghcr.io
-  NAMESPACE: sskd
-  BASE_REPO: etozhealkhipce/senior-script-kiddie-k3s
+  IMAGE: ghcr.io/${{ github.repository }}/app
 
 jobs:
   build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.build.outputs.tag }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
-      - name: BUILD
-        id: build
-        run: |
-          echo "${{ secrets.GHCR_TOKEN }}" | docker login ${{ env.REGISTRY }} -u ${{ github.repository_owner }} --password-stdin
-
-          TAG="sha-${GITHUB_SHA::7}"
-          IMAGE="${{ env.REGISTRY }}/${{ github.repository }}"
-
-          docker build -t ${IMAGE}:${TAG} -t ${IMAGE}:latest .
-          docker push ${IMAGE}:${TAG}
-          docker push ${IMAGE}:latest
-
-          echo "tag=${TAG}" >> $GITHUB_OUTPUT
-
-  deploy:
-    runs-on: ubuntu-latest
-    needs: build
-    steps:
-      - name: SECRETS
-        id: secrets
-        run: |
-          IFS=',' read -ra SECRET_NAMES <<< "PGUSER,PGPASSWORD,SESSION_SECRET,RESEND_API_KEY,RESEND_FROM_EMAIL"
-
-          cat > /tmp/secrets.json << 'SECRETS_EOF'
-          ${{ toJSON(secrets) }}
-          SECRETS_EOF
-
-          SECRET_DATA=""
-          for secret_name in "${SECRET_NAMES[@]}"; do
-            secret_name=$(echo "$secret_name" | xargs)
-            value=$(jq -r --arg k "$secret_name" '.[$k]' /tmp/secrets.json)
-            
-            if [ -n "$value" ] && [ "$value" != "null" ]; then
-              encoded=$(echo -n "$value" | base64 -w 0)
-              SECRET_DATA="${SECRET_DATA}  ${secret_name}: ${encoded}\n"
-            fi
-          done
-
-          rm -f /tmp/secrets.json
-          echo "data=$(echo -e "$SECRET_DATA" | base64 -w 0)" >> $GITHUB_OUTPUT
-
-      - name: DEPLOY
-        uses: appleboy/ssh-action@v1.0.3
-        env:
-          TAG: ${{ needs.build.outputs.tag }}
-          REPO: ${{ github.repository }}
-          OWNER: ${{ github.repository_owner }}
-          SECRET_DATA: ${{ steps.secrets.outputs.data }}
         with:
-          host: ${{ secrets.SSH_HOST }}
-          username: ${{ secrets.SSH_USER }}
-          key: ${{ secrets.SSH_PRIVATE_KEY }}
-          envs: TAG,REPO,OWNER,SECRET_DATA
-          script: |
-            set -e
-            export KUBECONFIG=~/.kube/config
+          persist-credentials: false
 
-            echo "DEPLOYING MICROSERVICES..."
-
-            # Создать app secrets
-            if [ -n "$SECRET_DATA" ]; then
-              # App secrets
-              cat << EOF | kubectl apply -f -
-            apiVersion: v1
-            kind: Secret
-            metadata:
-              name: dayz-tracker-app-secrets
-              namespace: ${{ env.NAMESPACE }}
-            type: Opaque
-            data:
-            $(echo "$SECRET_DATA" | base64 -d)
-            EOF
-              echo "SECRETS CREATED FOR dayz-tracker-app"
-
-              # Database secrets - POSTGRES_USER и POSTGRES_PASSWORD из секретов, DB захардкожен
-              PGUSER=$(echo "$SECRET_DATA" | base64 -d | grep "PGUSER:" | awk '{print $2}')
-              PGPASSWORD=$(echo "$SECRET_DATA" | base64 -d | grep "PGPASSWORD:" | awk '{print $2}')
-              PGDATABASE_ENCODED=$(echo -n "dayz_tracker" | base64 -w 0)
-
-              cat << EOF | kubectl apply -f -
-            apiVersion: v1
-            kind: Secret
-            metadata:
-              name: dayz-tracker-db-secrets
-              namespace: ${{ env.NAMESPACE }}
-            type: Opaque
-            data:
-              POSTGRES_USER: ${PGUSER}
-              POSTGRES_DB: ${PGDATABASE_ENCODED}
-              POSTGRES_PASSWORD: ${PGPASSWORD}
-            EOF
-              echo "SECRETS CREATED FOR dayz-tracker-db"
-            fi
-
-            # секрет создаем
-            kubectl create secret docker-registry dayz-tracker-ghcr-secret \
-              --docker-server=${{ env.REGISTRY }} \
-              --docker-username=${OWNER} \
-              --docker-password=${{ secrets.GHCR_TOKEN }} \
-              -n ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
-
-            cd /tmp && rm -rf deploy-dayz
-            mkdir deploy-dayz && cd deploy-dayz
-
-            git clone --depth 1 https://github.com/${{ env.BASE_REPO }}.git base
-            git clone --depth 1 https://github.com/${REPO}.git consumer
-
-            cd base/charts/sskd-app
-            helm dependency update
-
-            echo "1/2 DEPLOYING DATABASE..."
-            helm upgrade --install dayz-tracker-db . \
-              --namespace ${{ env.NAMESPACE }} \
-              -f /tmp/deploy-dayz/consumer/deploy/values-database.yml \
-              --wait --timeout 5m
-
-            echo "WAITING FOR DATABASE TO BE READY..."
-            kubectl wait --for=condition=ready pod -l app=dayz-tracker-db -n ${{ env.NAMESPACE }} --timeout=300s
-
-            echo "2/2 DEPLOYING APP (Backend + Frontend)..."
-            helm upgrade --install dayz-tracker-app . \
-              --namespace ${{ env.NAMESPACE }} \
-              -f /tmp/deploy-dayz/consumer/deploy/values.yml \
-              --set app.image.tag=${TAG} \
-              --wait --timeout 5m
-
-            echo "COMPLETE!"
-            kubectl get pods -n ${{ env.NAMESPACE }} -l 'app in (dayz-tracker-app,dayz-tracker-db)'
-
-            rm -rf /tmp/deploy-dayz
+      - name: Build and push the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null 2>&1
+          docker buildx create --use --driver docker-container >/dev/null
+          docker buildx build --cache-from "type=registry,ref=$IMAGE:buildcache" --cache-to "type=registry,ref=$IMAGE:buildcache,mode=max" \
+            -t "$IMAGE:main-$(date +%s)-${GITHUB_SHA::7}" --push .
