@@ -8,7 +8,12 @@ import MemoryStore from "memorystore";
 const app = express();
 const httpServer = createServer(app);
 
-app.set("trust proxy", 1);
+// two proxies in front: the ingress and the nginx of this image; with 1, req.ip is the ingress
+app.set("trust proxy", 2);
+
+if (process.env.NODE_ENV === "production" && !process.env.SESSION_SECRET) {
+  throw new Error("SESSION_SECRET environment variable is required");
+}
 
 declare module "http" {
   interface IncomingMessage {
@@ -31,7 +36,7 @@ const MemoryStoreSession = MemoryStore(session);
 app.use(
   session({
     secret:
-      process.env.SESSION_SECRET || "fallback-secret-change-in-production",
+      process.env.SESSION_SECRET || "dev-only-secret",
     resave: false,
     saveUninitialized: false,
     store: new MemoryStoreSession({

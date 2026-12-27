@@ -1,4 +1,6 @@
 // Resend email integration
+import { randomInt } from "crypto";
+import escapeHtml from "escape-html";
 import { Resend } from "resend";
 
 function getResendClient() {
@@ -40,7 +42,7 @@ export async function sendVerificationEmail(
       subject: "Verify your email - DayZ Tracker",
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
-          <h2 style="color: #333;">Welcome to DayZ Tracker, ${name}!</h2>
+          <h2 style="color: #333;">Welcome to DayZ Tracker, ${escapeHtml(name)}!</h2>
           <p>Please verify your email address by entering this code:</p>
           <div style="background: #f5f5f5; padding: 20px; text-align: center; margin: 20px 0;">
             <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #333;">${code}</span>
@@ -86,7 +88,7 @@ export async function sendPasswordChangeEmail(
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #333;">Password Change Request</h2>
-          <p>Hello ${name},</p>
+          <p>Hello ${escapeHtml(name)},</p>
           <p>You requested to change your password. Enter this code to confirm:</p>
           <div style="background: #f5f5f5; padding: 20px; text-align: center; margin: 20px 0;">
             <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #333;">${code}</span>
@@ -131,7 +133,7 @@ export async function sendEmailChangeEmail(
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
           <h2 style="color: #333;">Email Change Confirmation</h2>
-          <p>Hello ${name},</p>
+          <p>Hello ${escapeHtml(name)},</p>
           <p>You requested to change your email to this address. Enter this code to confirm:</p>
           <div style="background: #f5f5f5; padding: 20px; text-align: center; margin: 20px 0;">
             <span style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #333;">${code}</span>
@@ -155,5 +157,5 @@ export async function sendEmailChangeEmail(
 }
 
 export function generateVerificationCode(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  return randomInt(100000, 1000000).toString();
 }

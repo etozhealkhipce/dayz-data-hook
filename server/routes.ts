@@ -14,6 +14,7 @@ import {
   addServerAdminSchema,
 } from "@shared/schema";
 import { passport, hashPassword, verifyPassword } from "./auth";
+import { codeLimit, loginLimit, mailLimit, registerLimit } from "./limits";
 import {
   sendVerificationEmail,
   sendPasswordChangeEmail,
@@ -32,7 +33,7 @@ export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  app.post("/api/auth/register", async (req, res) => {
+  app.post("/api/auth/register", registerLimit, async (req, res) => {
     try {
       const parseResult = registerSchema.safeParse(req.body);
       if (!parseResult.success) {
@@ -87,7 +88,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/auth/login", (req, res, next) => {
+  app.post("/api/auth/login", loginLimit, (req, res, next) => {
     const parseResult = loginSchema.safeParse(req.body);
     if (!parseResult.success) {
       return res
@@ -139,7 +140,7 @@ export async function registerRoutes(
     return res.status(401).json({ error: "Not authenticated" });
   });
 
-  app.post("/api/auth/verify-email", requireAuth, async (req, res) => {
+  app.post("/api/auth/verify-email", requireAuth, codeLimit, async (req, res) => {
     try {
       const parseResult = verifyEmailSchema.safeParse(req.body);
       if (!parseResult.success) {
@@ -189,7 +190,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/auth/resend-verification", requireAuth, async (req, res) => {
+  app.post("/api/auth/resend-verification", requireAuth, mailLimit, async (req, res) => {
     try {
       const admin = await storage.getAdminById(req.user!.id);
       if (!admin) {
@@ -227,7 +228,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/auth/change-password", requireAuth, async (req, res) => {
+  app.post("/api/auth/change-password", requireAuth, mailLimit, async (req, res) => {
     try {
       const parseResult = changePasswordSchema.safeParse(req.body);
       if (!parseResult.success) {
@@ -281,6 +282,7 @@ export async function registerRoutes(
   app.post(
     "/api/auth/confirm-password-change",
     requireAuth,
+    codeLimit,
     async (req, res) => {
       try {
         const parseResult = confirmPasswordChangeSchema.safeParse(req.body);
@@ -318,7 +320,7 @@ export async function registerRoutes(
     }
   );
 
-  app.post("/api/auth/change-email", requireAuth, async (req, res) => {
+  app.post("/api/auth/change-email", requireAuth, mailLimit, async (req, res) => {
     try {
       const parseResult = changeEmailSchema.safeParse(req.body);
       if (!parseResult.success) {
@@ -369,7 +371,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/auth/confirm-email-change", requireAuth, async (req, res) => {
+  app.post("/api/auth/confirm-email-change", requireAuth, codeLimit, async (req, res) => {
     try {
       const parseResult = confirmEmailChangeSchema.safeParse(req.body);
       if (!parseResult.success) {
