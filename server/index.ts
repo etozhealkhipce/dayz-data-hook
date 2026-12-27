@@ -113,7 +113,8 @@ app.use((req, res, next) => {
   httpServer.listen(
     {
       port,
-      host: "0.0.0.0",
+      // the dev server runs code from its URLs (Vite), so it stays on this machine
+      host: process.env.NODE_ENV === "production" ? "0.0.0.0" : "127.0.0.1",
       reusePort: true,
     },
     () => {
